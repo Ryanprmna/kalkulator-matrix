@@ -57,8 +57,8 @@ kalkulator-matriks-hill-cipher/
 ### 2. Unduh Kode Sumber
 Clone repositori ini melalui terminal:
 ```bash
-git clone https://github.com/USERNAME/NAMA-REPOSITORI.git
-cd NAMA-REPOSITORI
+git clone https://github.com/Ryanprmna/kalkulator-matrix.git
+cd kalkulator-matrix
 ```
 *(Atau unduh melalui tombol **Code → Download ZIP** di GitHub lalu ekstrak foldernya.)*
 
