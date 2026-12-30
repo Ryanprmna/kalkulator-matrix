@@ -762,32 +762,59 @@ def _ensure_vector_state(prefix: str, default_vector: list[int]) -> None:
             st.session_state[state_key] = int(value)
 
 
-def _apply_matrix_preset(prefix: str, matrix: list[list[int]]) -> None:
+def _apply_matrix_preset(
+    prefix: str, matrix: list[list[int]], snapshot_key: str
+) -> None:
     """Menerapkan nilai preset matriks ke session_state melalui callback on_click."""
     for row_index, row in enumerate(matrix):
         for col_index, value in enumerate(row):
             st.session_state[f"{prefix}_{row_index}_{col_index}"] = int(value)
+    st.session_state[snapshot_key] = None
+
+
+def _clear_matrix_state(prefix: str, order: int, snapshot_key: str) -> None:
+    """Mengosongkan seluruh sel matriks dan menghapus hasil yang sudah dihitung."""
+    for row_index in range(order):
+        for col_index in range(order):
+            st.session_state[f"{prefix}_{row_index}_{col_index}"] = None
+    st.session_state[snapshot_key] = None
 
 
 def _apply_cramer_preset(
     order: int,
     coeff_matrix: list[list[int]],
     constants: list[int],
+    snapshot_key: str,
 ) -> None:
     """Menerapkan preset matriks koefisien dan vektor konstanta SPL ke session_state."""
-    _apply_matrix_preset(f"cramer_{order}_a", coeff_matrix)
+    _apply_matrix_preset(f"cramer_{order}_a", coeff_matrix, snapshot_key)
     for index, value in enumerate(constants):
         st.session_state[f"cramer_{order}_b_{index}"] = int(value)
+
+
+def _clear_cramer_state(order: int, snapshot_key: str) -> None:
+    """Mengosongkan seluruh input SPL ordo tertentu dan menghapus hasilnya."""
+    _clear_matrix_state(f"cramer_{order}_a", order, snapshot_key)
+    for index in range(order):
+        st.session_state[f"cramer_{order}_b_{index}"] = None
 
 
 def _apply_hill_preset(
     order: int,
     text: str,
     key_matrix: list[list[int]],
+    snapshot_key: str,
 ) -> None:
     """Menerapkan preset teks dan matriks kunci Hill Cipher ke session_state."""
-    _apply_matrix_preset(f"hill_{order}_k", key_matrix)
+    _apply_matrix_preset(f"hill_{order}_k", key_matrix, snapshot_key)
     st.session_state["hill_text"] = text
+    st.session_state["hill_mode"] = "Enkripsi"
+
+
+def _clear_hill_state(order: int, snapshot_key: str) -> None:
+    """Mengosongkan matriks kunci, teks, dan mode Hill Cipher ke kondisi awal."""
+    _clear_matrix_state(f"hill_{order}_k", order, snapshot_key)
+    st.session_state["hill_text"] = ""
     st.session_state["hill_mode"] = "Enkripsi"
 
 
@@ -804,10 +831,32 @@ def _has_non_integer_fraction(fractions_matrix: list[list[str]]) -> bool:
     return any("/" in str(cell) for row in fractions_matrix for cell in row)
 
 
+def _freeze_matrix(matrix: list[list[int | None]]) -> tuple[tuple[int | None, ...], ...]:
+    """Mengubah matriks input menjadi tuple immutable untuk membandingkan snapshot."""
+    return tuple(tuple(row) for row in matrix)
+
+
+def _render_waiting_result(title: str) -> None:
+    """Merender kartu hasil kosong yang menunggu tombol Hitung ditekan."""
+    with st.container(border=True):
+        st.markdown(
+            f"""
+            <div class="result-card-header">
+                <p class="result-card-title">{escape(title)}</p>
+                <span class="status-badge">Belum Dihitung</span>
+            </div>
+            <div class="status-panel">
+                Isi input lalu klik tombol <strong>Hitung</strong> untuk melihat hasil.
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+
 def _read_matrix_input(
     prefix: str, order: int, label_prefix: str
-) -> list[list[int]]:
-    """Merender grid input matriks persegi dan mengembalikan nilai bilangan bulatnya."""
+) -> list[list[int | None]]:
+    """Merender grid input matriks persegi dan mengembalikan nilai bilangan bulat."""
     header_cols = st.columns(order, gap="small")
     for col_index, column in enumerate(header_cols):
         with column:
@@ -816,10 +865,10 @@ def _read_matrix_input(
                 unsafe_allow_html=True,
             )
 
-    matrix: list[list[int]] = []
+    matrix: list[list[int | None]] = []
     for row_index in range(order):
         input_cols = st.columns(order, gap="small")
-        row_values: list[int] = []
+        row_values: list[int | None] = []
         for col_index, column in enumerate(input_cols):
             with column:
                 cell_value = st.number_input(
@@ -829,7 +878,7 @@ def _read_matrix_input(
                     key=f"{prefix}_{row_index}_{col_index}",
                     label_visibility="collapsed",
                 )
-                row_values.append(int(cell_value))
+                row_values.append(None if cell_value is None else int(cell_value))
         matrix.append(row_values)
     return matrix
 
@@ -858,8 +907,8 @@ def render_determinant_inverse_tab() -> None:
                 "<p class='sub-label'>Preset Contoh</p>",
                 unsafe_allow_html=True,
             )
-            preset_inv_col, preset_sing_col, preset_reset_col = st.columns(
-                [1.25, 1.15, 0.65], gap="small"
+            preset_inv_col, preset_sing_col = st.columns(
+                [1.25, 1.15], gap="small"
             )
             with preset_inv_col:
                 st.button(
@@ -867,7 +916,7 @@ def render_determinant_inverse_tab() -> None:
                     key="det_btn_inv",
                     use_container_width=True,
                     on_click=_apply_matrix_preset,
-                    args=(state_prefix, DET_PRESETS[order]["invertible"]),
+                    args=(state_prefix, DET_PRESETS[order]["invertible"], "det_snapshot"),
                 )
             with preset_sing_col:
                 st.button(
@@ -875,23 +924,60 @@ def render_determinant_inverse_tab() -> None:
                     key="det_btn_sing",
                     use_container_width=True,
                     on_click=_apply_matrix_preset,
-                    args=(state_prefix, DET_PRESETS[order]["singular"]),
-                )
-            with preset_reset_col:
-                st.button(
-                    "Reset",
-                    key="det_btn_reset",
-                    use_container_width=True,
-                    on_click=_apply_matrix_preset,
-                    args=(state_prefix, DET_PRESETS[order]["zero"]),
+                    args=(state_prefix, DET_PRESETS[order]["singular"], "det_snapshot"),
                 )
 
             st.markdown(
                 "<p class='sub-label'>Elemen Matriks A (bilangan bulat)</p>",
                 unsafe_allow_html=True,
             )
-            matrix_a = _read_matrix_input(state_prefix, order, "a")
+            matrix_a_raw = _read_matrix_input(state_prefix, order, "a")
+            det_action_col, det_reset_col = st.columns(2, gap="small")
+            with det_action_col:
+                det_hitung_clicked = st.button(
+                    "Hitung",
+                    key="det_btn_hitung",
+                    type="primary",
+                    width="stretch",
+                )
+            with det_reset_col:
+                st.button(
+                    "Reset",
+                    key="det_btn_reset",
+                    on_click=_clear_matrix_state,
+                    args=(state_prefix, order, "det_snapshot"),
+                    width="stretch",
+                )
 
+    det_signature = (order, _freeze_matrix(matrix_a_raw))
+    if det_hitung_clicked:
+        st.session_state["det_snapshot"] = det_signature
+
+    if st.session_state.get("det_snapshot") != det_signature:
+        with output_col:
+            _render_waiting_result(f"Ringkasan Hasil · Ordo {order}×{order}")
+        return
+
+    if any(value is None for row in matrix_a_raw for value in row):
+        with output_col:
+            with st.container(border=True):
+                st.markdown(
+                    f"""
+                    <div class="result-card-header">
+                        <p class="result-card-title">Ringkasan Hasil · Ordo {order}×{order}</p>
+                        <span class="status-badge status-badge-invalid">Input Tidak Lengkap</span>
+                    </div>
+                    <div class="status-panel status-panel-invalid">
+                        <strong>Input Matriks Belum Lengkap:</strong> Isi semua elemen matriks A terlebih dahulu, lalu klik <strong>Hitung</strong>.
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+        return
+
+    matrix_a: list[list[int]] = [
+        [int(value) for value in row if value is not None] for row in matrix_a_raw
+    ]
     det_result: dict[str, Any] | None = None
     inverse_result: dict[str, Any] | None = None
     runtime_error: str | None = None
@@ -1109,8 +1195,8 @@ def render_cramer_tab() -> None:
                 "<p class='sub-label'>Preset Contoh</p>",
                 unsafe_allow_html=True,
             )
-            preset_sol_col, preset_sing_col, preset_reset_col = st.columns(
-                [1.2, 1.15, 0.65], gap="small"
+            preset_sol_col, preset_sing_col = st.columns(
+                [1.2, 1.15], gap="small"
             )
             with preset_sol_col:
                 st.button(
@@ -1118,7 +1204,7 @@ def render_cramer_tab() -> None:
                     key="cramer_btn_sol",
                     use_container_width=True,
                     on_click=_apply_cramer_preset,
-                    args=(order, *CRAMER_PRESETS[order]["solvable"]),
+                    args=(order, *CRAMER_PRESETS[order]["solvable"], "cramer_snapshot"),
                 )
             with preset_sing_col:
                 st.button(
@@ -1126,15 +1212,7 @@ def render_cramer_tab() -> None:
                     key="cramer_btn_sing",
                     use_container_width=True,
                     on_click=_apply_cramer_preset,
-                    args=(order, *CRAMER_PRESETS[order]["singular"]),
-                )
-            with preset_reset_col:
-                st.button(
-                    "Reset",
-                    key="cramer_btn_reset",
-                    use_container_width=True,
-                    on_click=_apply_cramer_preset,
-                    args=(order, *CRAMER_PRESETS[order]["zero"]),
+                    args=(order, *CRAMER_PRESETS[order]["singular"], "cramer_snapshot"),
                 )
 
             st.markdown(
@@ -1157,11 +1235,11 @@ def render_cramer_tab() -> None:
             with header_cols[order + 1]:
                 st.markdown("<div class='col-header'>b</div>", unsafe_allow_html=True)
 
-            coeff_matrix: list[list[int]] = []
-            constants: list[int] = []
+            coeff_matrix_raw: list[list[int | None]] = []
+            constants_raw: list[int | None] = []
             for row_index in range(order):
                 row_cols = st.columns(column_weights, gap="small")
-                row_values: list[int] = []
+                row_values: list[int | None] = []
                 for col_index in range(order):
                     with row_cols[col_index]:
                         cell_value = st.number_input(
@@ -1171,8 +1249,8 @@ def render_cramer_tab() -> None:
                             key=f"{coeff_prefix}_{row_index}_{col_index}",
                             label_visibility="collapsed",
                         )
-                        row_values.append(int(cell_value))
-                coeff_matrix.append(row_values)
+                        row_values.append(None if cell_value is None else int(cell_value))
+                coeff_matrix_raw.append(row_values)
                 with row_cols[order]:
                     st.markdown("<div class='eq-sep'>=</div>", unsafe_allow_html=True)
                 with row_cols[order + 1]:
@@ -1183,7 +1261,66 @@ def render_cramer_tab() -> None:
                         key=f"{constants_prefix}_{row_index}",
                         label_visibility="collapsed",
                     )
-                    constants.append(int(constant_value))
+                    constants_raw.append(
+                        None if constant_value is None else int(constant_value)
+                    )
+
+            cramer_action_col, cramer_reset_col = st.columns(2, gap="small")
+            with cramer_action_col:
+                cramer_hitung_clicked = st.button(
+                    "Hitung",
+                    key="cramer_btn_hitung",
+                    type="primary",
+                    width="stretch",
+                )
+            with cramer_reset_col:
+                st.button(
+                    "Reset",
+                    key="cramer_btn_reset",
+                    on_click=_clear_cramer_state,
+                    args=(order, "cramer_snapshot"),
+                    width="stretch",
+                )
+
+    cramer_signature = (
+        order,
+        _freeze_matrix(coeff_matrix_raw),
+        tuple(constants_raw),
+    )
+    if cramer_hitung_clicked:
+        st.session_state["cramer_snapshot"] = cramer_signature
+
+    if st.session_state.get("cramer_snapshot") != cramer_signature:
+        with output_col:
+            _render_waiting_result(
+                f"Hasil Penyelesaian · Aturan Cramer ({order}×{order})"
+            )
+        return
+
+    if any(value is None for row in coeff_matrix_raw for value in row) or any(
+        value is None for value in constants_raw
+    ):
+        with output_col:
+            with st.container(border=True):
+                st.markdown(
+                    f"""
+                    <div class="result-card-header">
+                        <p class="result-card-title">Hasil Penyelesaian · Aturan Cramer ({order}×{order})</p>
+                        <span class="status-badge status-badge-invalid">Input Tidak Lengkap</span>
+                    </div>
+                    <div class="status-panel status-panel-invalid">
+                        <strong>Input SPL Belum Lengkap:</strong> Isi semua koefisien dan konstanta terlebih dahulu, lalu klik <strong>Hitung</strong>.
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+        return
+
+    coeff_matrix: list[list[int]] = [
+        [int(value) for value in row if value is not None]
+        for row in coeff_matrix_raw
+    ]
+    constants: list[int] = [int(value) for value in constants_raw if value is not None]
 
     cramer_result: dict[str, Any] | None = None
     runtime_error: str | None = None
@@ -1414,7 +1551,7 @@ def render_hill_cipher_tab() -> None:
                     key="hill_btn_valid",
                     use_container_width=True,
                     on_click=_apply_hill_preset,
-                    args=(order, *HILL_PRESETS[order]["valid"]),
+                    args=(order, *HILL_PRESETS[order]["valid"], "hill_snapshot"),
                 )
             with preset_invalid_col:
                 st.button(
@@ -1422,55 +1559,14 @@ def render_hill_cipher_tab() -> None:
                     key="hill_btn_invalid",
                     use_container_width=True,
                     on_click=_apply_hill_preset,
-                    args=(order, *HILL_PRESETS[order]["invalid"]),
+                    args=(order, *HILL_PRESETS[order]["invalid"], "hill_snapshot"),
                 )
 
             st.markdown(
                 "<p class='sub-label'>Matriks Kunci K (bilangan bulat)</p>",
                 unsafe_allow_html=True,
             )
-            key_matrix = _read_matrix_input(key_prefix, order, "k")
-
-            key_validation: dict[str, Any] | None = None
-            key_runtime_error: str | None = None
-            try:
-                key_validation = validate_key_matrix(key_matrix)
-            except ValueError as error:
-                key_runtime_error = str(error)
-
-            if key_runtime_error is not None or key_validation is None:
-                st.markdown(
-                    f"""
-                    <div class="status-panel status-panel-invalid">
-                        <strong>Input Kunci Ditolak:</strong> {escape(key_runtime_error or 'Format matriks kunci tidak valid.')}
-                    </div>
-                    """,
-                    unsafe_allow_html=True,
-                )
-            elif key_validation["is_valid"]:
-                st.markdown(
-                    f"""
-                    <div class="status-panel status-panel-valid">
-                        <strong>Kunci Valid</strong> — det(K) = {key_validation['determinant']},
-                        det(K) mod 26 = {key_validation['determinant_mod26']},
-                        gcd({key_validation['determinant_mod26']}, 26) = {key_validation['gcd']},
-                        invers modular d<sup>−1</sup> = {key_validation['det_mod_inverse']}.
-                    </div>
-                    """,
-                    unsafe_allow_html=True,
-                )
-            else:
-                st.markdown(
-                    f"""
-                    <div class="status-panel status-panel-invalid">
-                        <strong>Kunci Tidak Valid</strong> — det(K) = {key_validation['determinant']},
-                        det(K) mod 26 = {key_validation['determinant_mod26']},
-                        gcd({key_validation['determinant_mod26']}, 26) = {key_validation['gcd']}.
-                        Syarat keterbalikan mod 26: gcd harus bernilai 1 (bilangan ganjil dan bukan kelipatan 13).
-                    </div>
-                    """,
-                    unsafe_allow_html=True,
-                )
+            key_matrix_raw = _read_matrix_input(key_prefix, order, "k")
 
             st.markdown(
                 "<p class='sub-label'>Mode &amp; Teks Pesan</p>",
@@ -1488,6 +1584,63 @@ def render_hill_cipher_tab() -> None:
                 height=90,
                 placeholder="Contoh: ALJABAR atau UNIKU",
             )
+            hill_action_col, hill_reset_col = st.columns(2, gap="small")
+            with hill_action_col:
+                hill_hitung_clicked = st.button(
+                    "Hitung",
+                    key="hill_btn_hitung",
+                    type="primary",
+                    width="stretch",
+                )
+            with hill_reset_col:
+                st.button(
+                    "Reset",
+                    key="hill_btn_reset",
+                    on_click=_clear_hill_state,
+                    args=(order, "hill_snapshot"),
+                    width="stretch",
+                )
+
+    hill_signature = (
+        order,
+        _freeze_matrix(key_matrix_raw),
+        input_text,
+        mode,
+    )
+    if hill_hitung_clicked:
+        st.session_state["hill_snapshot"] = hill_signature
+
+    if st.session_state.get("hill_snapshot") != hill_signature:
+        with output_col:
+            _render_waiting_result(f"Hasil {mode} · Modulo {MODULUS}")
+        return
+
+    if any(value is None for row in key_matrix_raw for value in row):
+        with output_col:
+            with st.container(border=True):
+                st.markdown(
+                    f"""
+                    <div class="result-card-header">
+                        <p class="result-card-title">Hasil {mode} · Modulo {MODULUS}</p>
+                        <span class="status-badge status-badge-invalid">Input Tidak Lengkap</span>
+                    </div>
+                    <div class="status-panel status-panel-invalid">
+                        <strong>Matriks Kunci Belum Lengkap:</strong> Isi semua elemen matriks kunci terlebih dahulu, lalu klik <strong>Hitung</strong>.
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+        return
+
+    key_matrix: list[list[int]] = [
+        [int(value) for value in row if value is not None] for row in key_matrix_raw
+    ]
+    key_validation: dict[str, Any] | None = None
+    key_runtime_error: str | None = None
+    try:
+        key_validation = validate_key_matrix(key_matrix)
+    except ValueError as error:
+        key_runtime_error = str(error)
 
     cipher_result: dict[str, Any] | None = None
     cipher_error: str | None = None
